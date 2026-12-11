@@ -1,8 +1,5 @@
 import { definePlugin } from 'millennium';
-
-const SettingsContent = () => {
-	return <p>Choose replacement sounds in this plugin. Files are stored with the plugin.</p>;
-};
+import { SettingsContent } from './settings';
 
 export default definePlugin(() => {
 	return {

@@ -16,4 +16,6 @@ bun install
 bun run build
 ```
 
-Enable **Replace Sounds** in Millennium's plugin settings.
+Enable **Replace Sounds** in Millennium's plugin settings. Open its configuration and choose a file for **Achievement** first. The other notification sounds are optional.
+
+The copy is saved as `sounds/<sound id>.<extension>` inside this plugin's directory. The path you picked is not saved.
