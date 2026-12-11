@@ -1,6 +1,8 @@
-# Plugin Template
+# Replace Sounds
 
-A plugin template for Millennium providing a basic boilerplate to help get started.
+A Millennium plugin that replaces Steam's default notification sounds. The achievement sound is the one to set first.
+
+When you choose a file, the plugin copies it into its own `sounds` directory and plays that copy. Playback does not use the file from the folder where you selected it, so the original can be moved or deleted afterward.
 
 ## Prerequisites
 
@@ -10,11 +12,8 @@ A plugin template for Millennium providing a basic boilerplate to help get start
 ## Building
 
 ```bash
-# Install frontend npm modules
-$ bun install
-
-# Build the plugins frontend
-$ bun run build
+bun install
+bun run build
 ```
 
-That's it! Millennium & starlight (plugin compiler) will automatically set up your plugin! You can enable it in Millennium Settings.
+Enable **Replace Sounds** in Millennium's plugin settings.
