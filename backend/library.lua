@@ -231,7 +231,6 @@ $owner = New-Object System.Windows.Forms.Form
 $owner.TopMost = $true
 $owner.ShowInTaskbar = $false
 $owner.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
-$owner.Size = New-Object System.Drawing.Size(0, 0)
 $owner.Opacity = 0
 $owner.Show()
 $owner.Activate()
@@ -262,7 +261,7 @@ local function pick_windows(dir)
 		.. shell_quote(result_path)
 	local _, status = utils.exec(command)
 	pcall(fs.remove, script_path)
-	if type(status) == "string" then
+	if type(status) == "string" or (type(status) == "number" and status ~= 0) then
 		pcall(fs.remove, result_path)
 		return nil, "Could not open the file chooser."
 	end
