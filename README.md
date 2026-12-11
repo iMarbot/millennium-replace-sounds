@@ -19,3 +19,5 @@ bun run build
 Enable **Replace Sounds** in Millennium's plugin settings. Open its configuration and choose a file for **Achievement** first. The other notification sounds are optional.
 
 The copy is saved as `sounds/<sound id>.<extension>` inside this plugin's directory. The path you picked is not saved.
+
+While the plugin is enabled, unlocking an achievement plays the stored achievement file instead of Steam's sound. The other rows do the same for messages, friend status, completed downloads, and screenshots. Turn a row off, or turn off **Replace sounds**, to hear Steam's file again. The stored copy stays in the plugin folder until you remove it.

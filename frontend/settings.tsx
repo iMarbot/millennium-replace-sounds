@@ -7,6 +7,7 @@ import {
 	usePluginConfig,
 } from 'millennium';
 import { useState } from 'react';
+import { refreshPlaybackConfig } from './playback';
 import { forgetStoredSound, playStoredSound } from './player';
 import { SOUND_SLOTS, type SoundSlot } from './slots';
 
@@ -50,6 +51,7 @@ const SoundRow = ({ slot }: { slot: SoundSlot }) => {
 		try {
 			const result = readImportResult(await backend.importSound(slot.id));
 			forgetStoredSound(slot.id);
+			refreshPlaybackConfig();
 			if (!result.ok && !result.cancelled) {
 				setError(result.error || 'Could not store that sound.');
 			}
@@ -79,6 +81,7 @@ const SoundRow = ({ slot }: { slot: SoundSlot }) => {
 		try {
 			const result = readImportResult(await backend.clearSound(slot.id));
 			forgetStoredSound(slot.id);
+			refreshPlaybackConfig();
 			if (!result.ok) setError(result.error || 'Could not remove the stored copy.');
 		} catch (cause) {
 			setError(cause instanceof Error ? cause.message : 'Could not remove the stored copy.');
@@ -94,7 +97,10 @@ const SoundRow = ({ slot }: { slot: SoundSlot }) => {
 				description={description}
 				checked={enabled ?? true}
 				disabled={!hasFile || busy}
-				onChange={setEnabled}
+				onChange={(checked) => {
+					setEnabled(checked);
+					window.setTimeout(refreshPlaybackConfig, 0);
+				}}
 			/>
 			<SliderField
 				label={`${slot.label} volume`}
@@ -134,7 +140,10 @@ export const SettingsContent = () => {
 					label="Replace sounds"
 					description="Each chosen file is copied into this plugin. Steam plays that copy, including after the original file is moved or deleted."
 					checked={master ?? true}
-					onChange={setMaster}
+					onChange={(checked) => {
+						setMaster(checked);
+						window.setTimeout(refreshPlaybackConfig, 0);
+					}}
 				/>
 			</DialogControlsSection>
 			<DialogControlsSection>
