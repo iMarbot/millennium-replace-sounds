@@ -2,8 +2,8 @@
 id = "replace-sounds"
 name = "Replace Sounds"
 version = "1.0.0"
-author = "Martin"
-description = "Replace Steam's default sounds with files stored by this plugin. The achievement sound comes first."
+author = "iMarbot"
+description = "Replace Steam's default sounds with your own."
 
 [assets]
 resources = ["resources/**/*"]
@@ -36,4 +36,4 @@ frontend_prefix = "FRT"
 webview_prefix = "WEB"
 
 [patches]
-debug = true
+debug = false
