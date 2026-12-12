@@ -1,11 +1,12 @@
 local library = require("library")
 
 ---@ffi
----Copy a user-selected audio file into the config sounds folder.
+---Store a level-matched MP3 for this sound. The file name is <slotId>.mp3.
 ---@param slotId string
+---@param mp3Base64 string
 ---@return string
-function importSound(slotId)
-	return library.import_sound(slotId)
+function storeMp3(slotId, mp3Base64)
+	return library.store_mp3(slotId, mp3Base64)
 end
 
 ---@ffi
@@ -17,7 +18,7 @@ function clearSound(slotId)
 end
 
 ---@ffi
----Read the plugin-local copy of a sound as a data URI. The original path is never used.
+---Read the stored copy of a sound as a data URI. The original path is never used.
 ---@param slotId string
 ---@return string
 function getSoundDataUri(slotId)

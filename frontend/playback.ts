@@ -37,14 +37,19 @@ const lastHandled = new Map<string, number>();
 let started = false;
 let installed = false;
 
-function parseConfig(raw: string): PlaybackConfig | null {
-	try {
-		const value = JSON.parse(raw) as PlaybackConfig;
-		if (!value || typeof value.master !== 'boolean' || !value.slots || typeof value.slots !== 'object') return null;
-		return value;
-	} catch {
-		return null;
+function parseConfig(raw: unknown): PlaybackConfig | null {
+	let value: unknown = raw;
+	if (typeof raw === 'string') {
+		try {
+			value = JSON.parse(raw);
+		} catch {
+			return null;
+		}
 	}
+	if (!value || typeof value !== 'object') return null;
+	const config = value as PlaybackConfig;
+	if (typeof config.master !== 'boolean' || !config.slots || typeof config.slots !== 'object') return null;
+	return config;
 }
 
 function applyConfig(next: PlaybackConfig): void {

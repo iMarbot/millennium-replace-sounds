@@ -1,11 +1,12 @@
+local bit = require("bit")
 local fs = require("fs")
 local logger = require("logger")
 local millennium = require("millennium")
 local utils = require("utils")
 
 -- Slot ids are the only names accepted from the frontend. Keep them aligned
--- with frontend/slots.ts. Stored files are always sounds/<id>.<ext> under
--- Millennium's config directory, never the path the user picked.
+-- with frontend/slots.ts. Stored files are always <id>.mp3 under Millennium's
+-- config directory, never the path or name the user picked.
 local SLOT_IDS = {
 	"achievement",
 	"message",
@@ -24,7 +25,7 @@ local MIME = {
 	aac = "audio/aac",
 }
 
-local MAX_BYTES = 8 * 1024 * 1024
+local MAX_MP3_BYTES = 2 * 1024 * 1024
 local PLUGIN_ID = "replace-sounds"
 
 local SLOT_SET = {}
@@ -209,129 +210,41 @@ local function extension_of(path)
 	return ext
 end
 
-local function base_name(path)
-	local name = fs.filename(path)
-	if type(name) ~= "string" or name == "" then
-		name = path:match("([^\\/]+)$") or "sound"
+local function base64_decode(data)
+	local alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+	local index = {}
+	for i = 1, #alphabet do
+		index[alphabet:sub(i, i)] = i - 1
 	end
-	return name
+	data = data:gsub("%s", ""):gsub("=", "")
+	local out = {}
+	local count = 0
+	local buffer = 0
+	local bits = 0
+	for i = 1, #data do
+		local value = index[data:sub(i, i)]
+		if not value then
+			return nil
+		end
+		buffer = bit.bor(bit.lshift(buffer, 6), value)
+		bits = bits + 6
+		if bits >= 8 then
+			bits = bits - 8
+			count = count + 1
+			out[count] = string.char(bit.band(bit.rshift(buffer, bits), 0xFF))
+			buffer = bit.band(buffer, bit.lshift(1, bits) - 1)
+		end
+	end
+	return table.concat(out)
 end
 
-local function shell_quote(path)
-	if operating_system() == "Windows" then
-		return '"' .. path:gsub('"', "") .. '"'
+local function is_mp3(content)
+	if content:sub(1, 3) == "ID3" then
+		return true
 	end
-	return "'" .. path:gsub("'", "'\\''") .. "'"
-end
-
-local function read_picked_path(result_path)
-	if not fs.is_file(result_path) then
-		return nil
-	end
-	local text = utils.read_file(result_path)
-	pcall(fs.remove, result_path)
-	if type(text) ~= "string" then
-		return nil
-	end
-	text = utils.trim(text):gsub("^\239\187\191", "")
-	local last = text:match("([^\r\n]+)%s*$")
-	if not last then
-		return nil
-	end
-	last = utils.trim(last)
-	if last == "" then
-		return nil
-	end
-	if fs.is_file(last) then
-		return last
-	end
-	return nil, "The selected file could not be opened."
-end
-
-local PICK_SCRIPT = [[
-param(
-  [Parameter(Mandatory = $true)][string]$ResultPath
-)
-$ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Windows.Forms
-$owner = New-Object System.Windows.Forms.Form
-$owner.TopMost = $true
-$owner.ShowInTaskbar = $false
-$owner.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
-$owner.Opacity = 0
-$owner.Show()
-$owner.Activate()
-$dialog = New-Object System.Windows.Forms.OpenFileDialog
-$dialog.Title = 'Choose a replacement sound'
-$dialog.Filter = 'Audio (*.wav;*.mp3;*.ogg;*.flac;*.m4a;*.aac)|*.wav;*.mp3;*.ogg;*.flac;*.m4a;*.aac'
-$dialog.CheckFileExists = $true
-$dialog.Multiselect = $false
-$accepted = $dialog.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK
-$owner.Close()
-if ($accepted) {
-  $utf8 = New-Object System.Text.UTF8Encoding $false
-  [System.IO.File]::WriteAllText($ResultPath, $dialog.FileName, $utf8)
-}
-]]
-
-local function pick_windows(dir)
-	local script_path = join(dir, "_pick.ps1")
-	local result_path = join(dir, "_pick_result.txt")
-	pcall(fs.remove, result_path)
-	local wrote, write_err = utils.write_file(script_path, PICK_SCRIPT)
-	if not wrote then
-		return nil, write_err or "Could not open the file chooser."
-	end
-	local command = "powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File "
-		.. shell_quote(script_path)
-		.. " -ResultPath "
-		.. shell_quote(result_path)
-	local _, status = utils.exec(command)
-	pcall(fs.remove, script_path)
-	if type(status) == "string" or (type(status) == "number" and status ~= 0) then
-		pcall(fs.remove, result_path)
-		return nil, "Could not open the file chooser."
-	end
-	return read_picked_path(result_path)
-end
-
-local function pick_unix(dir, command)
-	local result_path = join(dir, "_pick_result.txt")
-	pcall(fs.remove, result_path)
-	local _, status = utils.exec(command .. " > " .. shell_quote(result_path))
-	if type(status) == "string" then
-		pcall(fs.remove, result_path)
-		return nil, "Could not open the file chooser."
-	end
-	return read_picked_path(result_path)
-end
-
-local function command_exists(name)
-	local output, status = utils.exec("command -v " .. name)
-	return type(status) == "number" and status == 0 and type(output) == "string" and utils.trim(output) ~= ""
-end
-
-local function pick_file(dir)
-	local system = operating_system()
-	if system == "Windows" then
-		return pick_windows(dir)
-	end
-	if system == "OSX" then
-		return pick_unix(
-			dir,
-			[[osascript -e 'POSIX path of (choose file with prompt "Choose a replacement sound")']]
-		)
-	end
-	if command_exists("zenity") then
-		return pick_unix(
-			dir,
-			[[zenity --file-selection --title="Choose a replacement sound" --file-filter="Audio | *.wav *.mp3 *.ogg *.flac *.m4a *.aac"]]
-		)
-	end
-	if command_exists("kdialog") then
-		return pick_unix(dir, [[kdialog --getopenfilename ~ '*.wav *.mp3 *.ogg *.flac *.m4a *.aac']])
-	end
-	return nil, "A file chooser is not available. Install zenity or kdialog and try again."
+	local first = content:byte(1)
+	local second = content:byte(2)
+	return first == 0xFF and second ~= nil and bit.band(second, 0xE0) == 0xE0
 end
 
 local function stored_path(slot, file_name)
@@ -367,22 +280,6 @@ local function remove_slot_files(dir, slot, keep_name)
 	end
 end
 
-local function copy_into_plugin(source, destination)
-	local copied, copy_err = fs.copy(source, destination, false)
-	if copied then
-		return true
-	end
-	local content, read_err = utils.read_file(source)
-	if not content then
-		return nil, copy_err or read_err or "Could not copy the sound into the sounds folder."
-	end
-	local wrote, write_err = utils.write_file(destination, content)
-	if not wrote then
-		return nil, write_err or "Could not write the sound into the sounds folder."
-	end
-	return true
-end
-
 local function ensure_ready()
 	local dir = sounds_dir()
 	if not dir then
@@ -407,61 +304,42 @@ local function ensure_ready()
 	return true
 end
 
-local function import_sound(slot)
+local function store_mp3(slot, encoded)
 	if not SLOT_SET[slot] then
 		return failure("Unknown sound.")
 	end
+	if type(encoded) ~= "string" or encoded == "" then
+		return failure("Could not encode that sound.")
+	end
+	if #encoded > math.floor(MAX_MP3_BYTES * 4 / 3) + 8 then
+		return failure("That sound is too large after encoding.")
+	end
+
+	local content = base64_decode(encoded)
+	if type(content) ~= "string" or #content < 4 or not is_mp3(content) then
+		return failure("Could not encode that sound.")
+	end
+	if #content > MAX_MP3_BYTES then
+		return failure("That sound is too large after encoding.")
+	end
+
 	local dir = sounds_dir()
 	if not dir or not ensure_dir(dir) then
 		return failure("The sounds folder is not available.")
 	end
 
-	local source, pick_err = pick_file(dir)
-	if pick_err then
-		return failure(pick_err)
-	end
-	if not source then
-		return '{"ok":false,"cancelled":true}'
-	end
-
-	local ext = extension_of(source)
-	local mime = MIME[ext]
-	if not mime then
-		return failure("Choose a wav, mp3, ogg, flac, m4a, or aac file.")
-	end
-
-	local size = fs.file_size(source)
-	if type(size) ~= "number" or size <= 0 then
-		return failure("That file is empty.")
-	end
-	if size > MAX_BYTES then
-		return failure("Choose a file smaller than 8 MB.")
-	end
-
-	local stored_name = slot .. "." .. ext
+	local stored_name = slot .. ".mp3"
 	local destination = join(dir, stored_name)
-	local ok_source, absolute_source = pcall(fs.absolute, source)
-	local ok_dest, absolute_dest = pcall(fs.absolute, destination)
-	local same_file = ok_source
-		and ok_dest
-		and type(absolute_source) == "string"
-		and absolute_source == absolute_dest
-	if not same_file then
-		local copied, copy_err = copy_into_plugin(source, destination)
-		if not copied then
-			logger:error("Failed to store " .. slot .. ": " .. tostring(copy_err))
-			return failure("Could not copy the sound into the sounds folder.")
-		end
-	end
-	if not fs.is_file(destination) then
-		return failure("Could not copy the sound into the sounds folder.")
+	local wrote, write_err = utils.write_file(destination, content)
+	if not wrote then
+		logger:error("Failed to store " .. slot .. ": " .. tostring(write_err))
+		return failure("Could not write the sound into the sounds folder.")
 	end
 
 	remove_slot_files(dir, slot, stored_name)
-	local display_name = base_name(source)
 	config_set(slot .. ".file", stored_name)
-	config_set(slot .. ".displayName", display_name)
-	config_set(slot .. ".mime", mime)
+	config_set(slot .. ".displayName", "")
+	config_set(slot .. ".mime", "audio/mpeg")
 	if config_get(slot .. ".enabled") == nil then
 		config_set(slot .. ".enabled", true)
 	end
@@ -469,8 +347,8 @@ local function import_sound(slot)
 		config_set(slot .. ".volume", 100)
 	end
 
-	logger:info("Stored " .. slot .. " as " .. stored_name)
-	return '{"ok":true,"displayName":' .. json_string(display_name) .. ',"file":' .. json_string(stored_name) .. "}"
+	logger:info("Stored " .. stored_name)
+	return '{"ok":true,"file":' .. json_string(stored_name) .. "}"
 end
 
 local function clear_sound(slot)
@@ -543,7 +421,7 @@ end
 
 return {
 	ensure_ready = ensure_ready,
-	import_sound = import_sound,
+	store_mp3 = store_mp3,
 	clear_sound = clear_sound,
 	sound_data_uri = sound_data_uri,
 	playback_config = playback_config,

@@ -1,5 +1,6 @@
 import { DialogButton, DialogControlsSection, SliderField, ToggleField, usePluginConfig } from 'millennium';
-import { useState } from 'react';
+import { useRef, useState, type ChangeEvent } from 'react';
+import { normalizeFileToMp3Base64 } from './normalize';
 import { refreshPlaybackConfig } from './playback';
 import { forgetStoredSound, playStoredSound } from './player';
 import { SOUND_SLOTS, type SoundSlot } from './slots';
@@ -10,16 +11,19 @@ type ImportResult = {
 	error?: string;
 };
 
-function readImportResult(raw: string): ImportResult {
-	try {
-		const value = JSON.parse(raw) as ImportResult;
-		if (!value || typeof value.ok !== 'boolean') {
+function readImportResult(raw: unknown): ImportResult {
+	let value: unknown = raw;
+	if (typeof raw === 'string') {
+		try {
+			value = JSON.parse(raw);
+		} catch {
 			return { ok: false, error: 'The plugin returned an unexpected response.' };
 		}
-		return value;
-	} catch {
+	}
+	if (!value || typeof value !== 'object' || typeof (value as ImportResult).ok !== 'boolean') {
 		return { ok: false, error: 'The plugin returned an unexpected response.' };
 	}
+	return value as ImportResult;
 }
 
 const headingStyle = {
@@ -45,25 +49,33 @@ const soundDividerStyle = {
 const SoundRow = ({ slot, divided }: { slot: SoundSlot; divided: boolean }) => {
 	const [enabled, setEnabled] = usePluginConfig<boolean>(`${slot.id}.enabled`);
 	const [volume, setVolume] = usePluginConfig<number>(`${slot.id}.volume`);
-	const [displayName] = usePluginConfig<string>(`${slot.id}.displayName`);
 	const [file] = usePluginConfig<string>(`${slot.id}.file`);
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string>();
+	const fileInput = useRef<HTMLInputElement>(null);
 
 	const hasFile = typeof file === 'string' && file.length > 0;
-	const storedLabel = hasFile ? displayName || file : undefined;
-	const status = error ?? (storedLabel ? `Stored copy: ${storedLabel}.` : "Steam's sound is used until you choose a file.");
+	const status = error ?? (hasFile ? `Stored copy: ${file}.` : "Steam's sound is used until you choose a file.");
 
-	const chooseFile = async () => {
+	const chooseFile = () => {
+		setError(undefined);
+		const input = fileInput.current;
+		if (!input) return;
+		input.value = '';
+		input.click();
+	};
+
+	const onFile = async (event: ChangeEvent<HTMLInputElement>) => {
+		const chosen = event.target.files?.[0];
+		if (!chosen) return;
 		setBusy(true);
 		setError(undefined);
 		try {
-			const result = readImportResult(await backend.importSound(slot.id));
+			const mp3 = await normalizeFileToMp3Base64(chosen);
+			const stored = readImportResult(await backend.storeMp3(slot.id, mp3));
 			forgetStoredSound(slot.id);
 			refreshPlaybackConfig();
-			if (!result.ok && !result.cancelled) {
-				setError(result.error || 'Could not store that sound.');
-			}
+			if (!stored.ok) setError(stored.error || 'Could not store that sound.');
 		} catch (cause) {
 			setError(cause instanceof Error ? cause.message : 'Could not store that sound.');
 		} finally {
@@ -126,6 +138,13 @@ const SoundRow = ({ slot, divided }: { slot: SoundSlot; divided: boolean }) => {
 				onChange={setVolume}
 			/>
 			<div style={{ display: 'flex', gap: '8px', padding: '0 16px 16px' }}>
+				<input
+					ref={fileInput}
+					type="file"
+					accept=".wav,.mp3,.ogg,.flac,.m4a,.aac,audio/*"
+					onChange={onFile}
+					style={{ position: 'absolute', width: 1, height: 1, opacity: 0, overflow: 'hidden' }}
+				/>
 				<DialogButton onClick={chooseFile} disabled={busy}>
 					Choose file
 				</DialogButton>
