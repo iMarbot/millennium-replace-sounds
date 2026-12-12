@@ -2,8 +2,6 @@ import { definePlugin, IconsModule } from 'millennium';
 import { installSoundHooks } from './playback';
 import { SettingsContent } from './settings';
 
-const Icon = IconsModule.Speaker;
-
 export default definePlugin(() => {
 	window.setTimeout(() => {
 		try {
@@ -15,7 +13,7 @@ export default definePlugin(() => {
 
 	return {
 		title: 'Replace Sounds',
-		icon: <Icon />,
+		icon: <IconsModule.Volume100 style={{ width: 20, height: 20 }} />,
 		content: <SettingsContent />,
 	};
 });
