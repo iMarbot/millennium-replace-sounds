@@ -155,7 +155,7 @@ export const SettingsContent = () => {
 						window.setTimeout(refreshPlaybackConfig, 0);
 					}}
 				/>
-				<hr style={soundDividerStyle} />w
+				<hr style={soundDividerStyle} />
 			</DialogControlsSection>
 			{SOUND_SLOTS.map((slot, index) => (
 				<SoundRow key={slot.id} slot={slot} divided={index > 0} />
