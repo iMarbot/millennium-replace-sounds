@@ -1,9 +1,25 @@
-import { DialogButton, DialogControlsSection, SliderField, ToggleField, usePluginConfig } from 'millennium';
+import {
+	DialogButton,
+	DialogControlsSection,
+	DialogControlsSectionHeader,
+	DialogLabel,
+	SliderField,
+	ToggleField,
+	usePluginConfig,
+} from 'millennium';
 import { useRef, useState, type ChangeEvent } from 'react';
 import { normalizeFileToMp3Base64 } from './normalize';
 import { refreshPlaybackConfig } from './playback';
 import { forgetStoredSound, playSteamSound, playStoredSound } from './player';
 import { SOUND_SLOTS, type SoundSlot } from './slots';
+
+// DialogButton is full width. Size these to their labels so the three actions sit in a row.
+const actionButtonStyle = {
+	width: 'auto',
+	display: 'inline-block',
+	margin: '0 8px 0 0',
+	padding: '0 12px',
+};
 
 type ImportResult = {
 	ok: boolean;
@@ -26,27 +42,7 @@ function readImportResult(raw: unknown): ImportResult {
 	return value as ImportResult;
 }
 
-const headingStyle = {
-	fontSize: '16px',
-	fontWeight: 'bold',
-	textTransform: 'uppercase' as const,
-	letterSpacing: '1px',
-};
-
-const subheadingStyle = {
-	fontSize: '11px',
-	color: '#8f98a0',
-	padding: '4px 0 8px',
-	borderBottom: '1px solid rgba(255, 255, 255, 0.1)',
-};
-
-const soundDividerStyle = {
-	border: 'none',
-	borderTop: '1px solid rgba(255, 255, 255, 0.2)',
-	margin: '0 0 16px',
-};
-
-const SoundRow = ({ slot, divided }: { slot: SoundSlot; divided: boolean }) => {
+const SoundRow = ({ slot }: { slot: SoundSlot }) => {
 	const [master] = usePluginConfig<boolean>('masterEnabled');
 	const [enabled, setEnabled] = usePluginConfig<boolean>(`${slot.id}.enabled`);
 	const [volume, setVolume] = usePluginConfig<number>(`${slot.id}.volume`);
@@ -118,10 +114,9 @@ const SoundRow = ({ slot, divided }: { slot: SoundSlot; divided: boolean }) => {
 	};
 
 	return (
-		<DialogControlsSection>
-			{divided ? <hr style={soundDividerStyle} /> : null}
-			<div style={headingStyle}>{slot.label}</div>
-			<div style={subheadingStyle}>{slot.description}</div>
+		<DialogControlsSection style={{marginBottom: '20px'}}>
+			<DialogControlsSectionHeader>{slot.label}</DialogControlsSectionHeader>
+			<DialogLabel style={{fontSize: '11px'}}>{slot.description}</DialogLabel>
 			<ToggleField
 				label="Use replacement"
 				description={status}
@@ -143,24 +138,24 @@ const SoundRow = ({ slot, divided }: { slot: SoundSlot; divided: boolean }) => {
 				disabled={!hasFile || busy}
 				onChange={setVolume}
 			/>
-			<div style={{ display: 'flex', gap: '8px', padding: '0 16px 16px' }}>
-				<input
-					ref={fileInput}
-					type="file"
-					accept=".wav,.mp3,.ogg,.flac,.m4a,.aac,audio/*"
-					onChange={onFile}
-					style={{ position: 'absolute', width: 1, height: 1, opacity: 0, overflow: 'hidden' }}
-				/>
-				<DialogButton onClick={chooseFile} disabled={busy}>
-					Choose file
-				</DialogButton>
-				<DialogButton onClick={preview} disabled={busy}>
-					Preview
-				</DialogButton>
-				<DialogButton onClick={remove} disabled={!hasFile || busy}>
-					Remove
-				</DialogButton>
-			</div>
+			{/* Steam has no file-picker component */}
+			<input
+				ref={fileInput}
+				type="file"
+				accept=".wav,.mp3,.ogg,.flac,.m4a,.aac,audio/*"
+				onChange={onFile}
+				style={{ display: 'none' }}
+			/>
+			{/* ControlsList appears broken, otherwise I'd use that */}
+			<DialogButton style={actionButtonStyle} onClick={chooseFile} disabled={busy}>
+				Choose file
+			</DialogButton>
+			<DialogButton style={actionButtonStyle} onClick={preview} disabled={busy}>
+				Preview
+			</DialogButton>
+			<DialogButton style={actionButtonStyle} onClick={remove} disabled={!hasFile || busy}>
+				Remove
+			</DialogButton>
 		</DialogControlsSection>
 	);
 };
@@ -171,19 +166,18 @@ export const SettingsContent = () => {
 	return (
 		<>
 			<DialogControlsSection>
-				<div style={headingStyle}>Replace Sounds</div>
 				<ToggleField
 					label="Replacements Enabled"
 					checked={master ?? true}
+					bottomSeparator="none"
 					onChange={(checked) => {
 						setMaster(checked);
 						window.setTimeout(refreshPlaybackConfig, 0);
 					}}
 				/>
-				<hr style={soundDividerStyle} />
 			</DialogControlsSection>
-			{SOUND_SLOTS.map((slot, index) => (
-				<SoundRow key={slot.id} slot={slot} divided={index > 0} />
+			{SOUND_SLOTS.map((slot) => (
+				<SoundRow key={slot.id} slot={slot} />
 			))}
 		</>
 	);
