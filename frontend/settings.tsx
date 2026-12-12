@@ -2,7 +2,7 @@ import { DialogButton, DialogControlsSection, SliderField, ToggleField, usePlugi
 import { useRef, useState, type ChangeEvent } from 'react';
 import { normalizeFileToMp3Base64 } from './normalize';
 import { refreshPlaybackConfig } from './playback';
-import { forgetStoredSound, playStoredSound } from './player';
+import { forgetStoredSound, playSteamSound, playStoredSound } from './player';
 import { SOUND_SLOTS, type SoundSlot } from './slots';
 
 type ImportResult = {
@@ -47,6 +47,7 @@ const soundDividerStyle = {
 };
 
 const SoundRow = ({ slot, divided }: { slot: SoundSlot; divided: boolean }) => {
+	const [master] = usePluginConfig<boolean>('masterEnabled');
 	const [enabled, setEnabled] = usePluginConfig<boolean>(`${slot.id}.enabled`);
 	const [volume, setVolume] = usePluginConfig<number>(`${slot.id}.volume`);
 	const [file] = usePluginConfig<string>(`${slot.id}.file`);
@@ -86,11 +87,16 @@ const SoundRow = ({ slot, divided }: { slot: SoundSlot; divided: boolean }) => {
 	const preview = async () => {
 		setBusy(true);
 		setError(undefined);
+		const replacementActive = (master ?? true) && (enabled ?? true) && hasFile;
 		try {
-			const played = await playStoredSound(slot.id, volume ?? 100);
-			if (!played) setError('The stored copy could not be read.');
+			if (replacementActive) {
+				const played = await playStoredSound(slot.id, volume ?? 100);
+				if (!played) setError('The stored copy could not be read.');
+				return;
+			}
+			await playSteamSound(slot.steamSound);
 		} catch (cause) {
-			setError(cause instanceof Error ? cause.message : 'Could not play the stored copy.');
+			setError(cause instanceof Error ? cause.message : "Steam's sound could not be played.");
 		} finally {
 			setBusy(false);
 		}
@@ -148,7 +154,7 @@ const SoundRow = ({ slot, divided }: { slot: SoundSlot; divided: boolean }) => {
 				<DialogButton onClick={chooseFile} disabled={busy}>
 					Choose file
 				</DialogButton>
-				<DialogButton onClick={preview} disabled={!hasFile || busy}>
+				<DialogButton onClick={preview} disabled={busy}>
 					Preview
 				</DialogButton>
 				<DialogButton onClick={remove} disabled={!hasFile || busy}>

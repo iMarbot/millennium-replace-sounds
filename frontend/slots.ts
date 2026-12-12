@@ -8,6 +8,8 @@ export type SoundSlot = {
 	/** PlayNavSound enum member names on Steam's sound enum. */
 	navSounds: string[];
 	urlPattern?: RegExp;
+	/** Desktop client file Steam plays for this notification. */
+	steamSound: string;
 };
 
 /**
@@ -23,6 +25,7 @@ export const SOUND_SLOTS: SoundSlot[] = [
 		eTypes: [5],
 		navSounds: ['ToastAchievement'],
 		urlPattern: /deck_ui_achievement_toast|achievement_toast/i,
+		steamSound: '/sounds/desktop_toast_default.wav',
 	},
 	{
 		id: 'message',
@@ -31,6 +34,7 @@ export const SOUND_SLOTS: SoundSlot[] = [
 		eTypes: [8, 9, 27],
 		navSounds: [],
 		urlPattern: /steam_at_mention|steam_chatroom_notification|ui_steam_message|message_old/i,
+		steamSound: '/sounds/ui_steam_message_old_smooth.m4a',
 	},
 	{
 		id: 'friend_online',
@@ -39,6 +43,7 @@ export const SOUND_SLOTS: SoundSlot[] = [
 		eTypes: [4],
 		navSounds: [],
 		urlPattern: /friend_online/i,
+		steamSound: '/sounds/ui_steam_smoother_friend_online.m4a',
 	},
 	{
 		id: 'friend_in_game',
@@ -47,6 +52,7 @@ export const SOUND_SLOTS: SoundSlot[] = [
 		eTypes: [3],
 		navSounds: [],
 		urlPattern: /friend_join|friend_in_game|friend_ingame/i,
+		steamSound: '/sounds/ui_steam_smoother_friend_join.m4a',
 	},
 	{
 		id: 'download',
@@ -54,6 +60,7 @@ export const SOUND_SLOTS: SoundSlot[] = [
 		description: 'Played when a download finishes.',
 		eTypes: [1],
 		navSounds: [],
+		steamSound: '/sounds/desktop_toast_default.wav',
 	},
 	{
 		id: 'screenshot',
@@ -62,6 +69,7 @@ export const SOUND_SLOTS: SoundSlot[] = [
 		eTypes: [14],
 		navSounds: ['Screenshot'],
 		urlPattern: /screenshot_shutter|camera_shutter|ui_camera_shutter/i,
+		steamSound: '/sounds/camera1.wav',
 	},
 ];
 
