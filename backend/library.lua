@@ -4,8 +4,8 @@ local millennium = require("millennium")
 local utils = require("utils")
 
 -- Slot ids are the only names accepted from the frontend. Keep them aligned
--- with frontend/slots.ts. Stored files are always sounds/<id>.<ext> inside
--- this plugin, never the path the user picked.
+-- with frontend/slots.ts. Stored files are always sounds/<id>.<ext> under
+-- Millennium's config directory, never the path the user picked.
 local SLOT_IDS = {
 	"achievement",
 	"message",
@@ -25,6 +25,7 @@ local MIME = {
 }
 
 local MAX_BYTES = 8 * 1024 * 1024
+local PLUGIN_ID = "replace-sounds"
 
 local SLOT_SET = {}
 for _, id in ipairs(SLOT_IDS) do
@@ -65,79 +66,54 @@ local function is_dir(path)
 	return ok and result == true
 end
 
-local function is_file(path)
-	local ok, result = pcall(fs.is_file, path)
-	return ok and result == true
-end
-
--- Millennium's path API reads MILLENNIUM_PLUGIN_SECRET_BACKEND_ABSOLUTE and
--- returns nil when that is unset. The same value is also published as a Lua
--- global, and this file's own path is enough to find the plugin folder.
-local function host_plugin_path()
-	local from_utils
-	local ok, value = pcall(utils.get_backend_path)
+local function getenv(name)
+	local ok, value = pcall(utils.getenv, name)
 	if ok then
-		from_utils = non_empty(value)
+		local text = non_empty(value)
+		if text then
+			return text
+		end
 	end
-
-	local from_env
-	local env_ok, env_value = pcall(utils.getenv, "MILLENNIUM_PLUGIN_SECRET_BACKEND_ABSOLUTE")
-	if env_ok then
-		from_env = non_empty(env_value)
+	if os and type(os.getenv) == "function" then
+		return non_empty(os.getenv(name))
 	end
-
-	local from_script
-	local info = debug.getinfo(1, "S")
-	if type(info) == "table" and type(info.source) == "string" and info.source:sub(1, 1) == "@" then
-		from_script = non_empty(info.source:sub(2))
-	end
-
-	return from_utils or non_empty(rawget(_G, "MILLENNIUM_PLUGIN_SECRET_BACKEND_ABSOLUTE")) or from_env or from_script
+	return nil
 end
 
-local function plugin_root()
-	local current = host_plugin_path()
-	if not current then
+-- Copies always live under Millennium's user config, for packed and unpacked
+-- installs alike. Rebuilding a .star replaces the archive and leaves this folder.
+local function config_data_dir()
+	local ok, steam = pcall(millennium.steam_path)
+	if ok and type(steam) == "string" and steam ~= "" then
+		local millennium_dir = join(steam, "millennium")
+		if is_dir(millennium_dir) then
+			return join(join(millennium_dir, "config"), PLUGIN_ID)
+		end
+	end
+
+	if operating_system() == "Windows" then
 		return nil
 	end
-	if is_file(current) then
-		current = fs.parent_path(current)
+
+	local config_home = getenv("XDG_CONFIG_HOME")
+	if config_home then
+		return join(join(config_home, "millennium"), PLUGIN_ID)
 	end
 
-	for _ = 1, 6 do
-		if type(current) ~= "string" or current == "" then
-			return nil
-		end
-		if is_file(join(current, "millennium.toml")) or is_dir(join(current, "backend")) then
-			return current
-		end
-
-		local name = fs.filename(current)
-		local parent = fs.parent_path(current)
-		if name == "backend" and type(parent) == "string" and parent ~= "" and parent ~= current then
-			if fs.filename(parent) == ".millennium" then
-				local above = fs.parent_path(parent)
-				if type(above) == "string" and above ~= "" then
-					return above
-				end
-			end
-			return parent
-		end
-		if type(parent) ~= "string" or parent == "" or parent == current then
-			break
-		end
-		current = parent
+	local home = getenv("HOME")
+	if home then
+		return join(join(join(home, ".config"), "millennium"), PLUGIN_ID)
 	end
 
 	return nil
 end
 
 local function sounds_dir()
-	local root = plugin_root()
-	if not root then
+	local data = config_data_dir()
+	if not data then
 		return nil
 	end
-	return join(root, "sounds")
+	return join(data, "sounds")
 end
 
 local function ensure_dir(path)
@@ -398,11 +374,11 @@ local function copy_into_plugin(source, destination)
 	end
 	local content, read_err = utils.read_file(source)
 	if not content then
-		return nil, copy_err or read_err or "Could not copy the sound into the plugin folder."
+		return nil, copy_err or read_err or "Could not copy the sound into the sounds folder."
 	end
 	local wrote, write_err = utils.write_file(destination, content)
 	if not wrote then
-		return nil, write_err or "Could not write the sound into the plugin folder."
+		return nil, write_err or "Could not write the sound into the sounds folder."
 	end
 	return true
 end
@@ -410,7 +386,7 @@ end
 local function ensure_ready()
 	local dir = sounds_dir()
 	if not dir then
-		logger:error("Millennium did not report this plugin's folder, and the running script has no file path, so sounds/ was not created.")
+		logger:error("Could not find Millennium's config directory, so sounds/ was not created.")
 		return false
 	end
 	if not ensure_dir(dir) then
@@ -437,7 +413,7 @@ local function import_sound(slot)
 	end
 	local dir = sounds_dir()
 	if not dir or not ensure_dir(dir) then
-		return failure("The plugin sounds folder is not available.")
+		return failure("The sounds folder is not available.")
 	end
 
 	local source, pick_err = pick_file(dir)
@@ -474,11 +450,11 @@ local function import_sound(slot)
 		local copied, copy_err = copy_into_plugin(source, destination)
 		if not copied then
 			logger:error("Failed to store " .. slot .. ": " .. tostring(copy_err))
-			return failure("Could not copy the sound into the plugin folder.")
+			return failure("Could not copy the sound into the sounds folder.")
 		end
 	end
 	if not fs.is_file(destination) then
-		return failure("Could not copy the sound into the plugin folder.")
+		return failure("Could not copy the sound into the sounds folder.")
 	end
 
 	remove_slot_files(dir, slot, stored_name)

@@ -1,7 +1,7 @@
 local library = require("library")
 
 ---@ffi
----Copy a user-selected audio file into this plugin's sounds folder.
+---Copy a user-selected audio file into the config sounds folder.
 ---@param slotId string
 ---@return string
 function importSound(slotId)
