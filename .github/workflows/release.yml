@@ -1,0 +1,32 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    name: Build and publish
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Pack the plugin
+        # --of is a directory. Starlight writes <directory>/<plugin id>.star inside it.
+        run: |
+          mkdir -p dist
+          bun run build -- --release --of dist --source-commit "${{ github.sha }}"
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${{ github.ref_name }}" dist/replace-sounds.star --title "${{ github.ref_name }}" --generate-notes
