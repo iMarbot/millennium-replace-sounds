@@ -53,20 +53,68 @@ local function operating_system()
 	return "Linux"
 end
 
-local function plugin_root()
-	local backend = utils.get_backend_path()
-	if type(backend) ~= "string" or backend == "" then
-		return nil
+local function non_empty(value)
+	if type(value) == "string" and value ~= "" then
+		return value
+	end
+	return nil
+end
+
+local function is_dir(path)
+	local ok, result = pcall(fs.is_directory, path)
+	return ok and result == true
+end
+
+local function is_file(path)
+	local ok, result = pcall(fs.is_file, path)
+	return ok and result == true
+end
+
+-- Millennium's path API reads MILLENNIUM_PLUGIN_SECRET_BACKEND_ABSOLUTE and
+-- returns nil when that is unset. The same value is also published as a Lua
+-- global, and this file's own path is enough to find the plugin folder.
+local function host_plugin_path()
+	local from_utils
+	local ok, value = pcall(utils.get_backend_path)
+	if ok then
+		from_utils = non_empty(value)
 	end
 
-	local current = backend
+	local from_env
+	local env_ok, env_value = pcall(utils.getenv, "MILLENNIUM_PLUGIN_SECRET_BACKEND_ABSOLUTE")
+	if env_ok then
+		from_env = non_empty(env_value)
+	end
+
+	local from_script
+	local info = debug.getinfo(1, "S")
+	if type(info) == "table" and type(info.source) == "string" and info.source:sub(1, 1) == "@" then
+		from_script = non_empty(info.source:sub(2))
+	end
+
+	return from_utils or non_empty(rawget(_G, "MILLENNIUM_PLUGIN_SECRET_BACKEND_ABSOLUTE")) or from_env or from_script
+end
+
+local function plugin_root()
+	local current = host_plugin_path()
+	if not current then
+		return nil
+	end
+	if is_file(current) then
+		current = fs.parent_path(current)
+	end
+
 	for _ = 1, 6 do
+		if type(current) ~= "string" or current == "" then
+			return nil
+		end
+		if is_file(join(current, "millennium.toml")) or is_dir(join(current, "backend")) then
+			return current
+		end
+
 		local name = fs.filename(current)
 		local parent = fs.parent_path(current)
-		if type(parent) ~= "string" or parent == "" or parent == current then
-			break
-		end
-		if name == "backend" then
+		if name == "backend" and type(parent) == "string" and parent ~= "" and parent ~= current then
 			if fs.filename(parent) == ".millennium" then
 				local above = fs.parent_path(parent)
 				if type(above) == "string" and above ~= "" then
@@ -75,10 +123,13 @@ local function plugin_root()
 			end
 			return parent
 		end
+		if type(parent) ~= "string" or parent == "" or parent == current then
+			break
+		end
 		current = parent
 	end
 
-	return fs.parent_path(backend)
+	return nil
 end
 
 local function sounds_dir()
@@ -359,7 +410,7 @@ end
 local function ensure_ready()
 	local dir = sounds_dir()
 	if not dir then
-		logger:error("Plugin folder is not available, so sounds cannot be stored yet.")
+		logger:error("Millennium did not report this plugin's folder, and the running script has no file path, so sounds/ was not created.")
 		return false
 	end
 	if not ensure_dir(dir) then
