@@ -35,7 +35,8 @@ let current = EMPTY_CONFIG;
 const knownFiles = new Map<string, string>();
 const lastHandled = new Map<string, number>();
 let started = false;
-let installed = false;
+let loggedReady = false;
+let loggedMissing = false;
 
 function parseConfig(raw: unknown): PlaybackConfig | null {
 	let value: unknown = raw;
@@ -198,14 +199,19 @@ function wrapMethod(target: object, method: string, factory: (original: Original
 }
 
 function wrapNotificationStore(store: object): boolean {
-	return wrapMethod(store, 'PlayNotificationSound', (original) => {
-		return function (this: unknown, notification: unknown, ...rest: unknown[]) {
-			const slotId = slotForNotification(notification);
-			const fallback = () => original.call(this, notification, ...rest);
-			if (slotId && tryReplace(slotId, fallback)) return undefined;
-			return fallback();
-		};
-	});
+	const wrap = (target: object) =>
+		wrapMethod(target, 'PlayNotificationSound', (original) => {
+			return function (this: unknown, notification: unknown, ...rest: unknown[]) {
+				const slotId = slotForNotification(notification);
+				const fallback = () => original.call(this, notification, ...rest);
+				if (slotId && tryReplace(slotId, fallback)) return undefined;
+				return fallback();
+			};
+		});
+	let wrapped = wrap(store);
+	const proto = Object.getPrototypeOf(store);
+	if (proto && proto !== Object.prototype) wrapped = wrap(proto) || wrapped;
+	return wrapped;
 }
 
 function wrapNav(manager: object, navEnum: Record<string, unknown> | null): boolean {
@@ -219,8 +225,8 @@ function wrapNav(manager: object, navEnum: Record<string, unknown> | null): bool
 	});
 }
 
-function wrapAudioUrl(target: object): boolean {
-	return wrapMethod(target, 'PlayAudioURL', (original) => {
+function wrapAudioMethod(target: object, method: string): boolean {
+	return wrapMethod(target, method, (original) => {
 		return function (this: unknown, url: unknown, ...rest: unknown[]) {
 			const slotId = slotForUrl(url);
 			const fallback = () => original.call(this, url, ...rest);
@@ -230,24 +236,61 @@ function wrapAudioUrl(target: object): boolean {
 	});
 }
 
+function wrapAudioUrl(target: object): boolean {
+	const wrap = (candidate: object) => {
+		const url = wrapAudioMethod(candidate, 'PlayAudioURL');
+		const repeats = wrapAudioMethod(candidate, 'PlayAudioURLWithRepeats');
+		return url || repeats;
+	};
+	let wrapped = wrap(target);
+	const proto = Object.getPrototypeOf(target);
+	if (proto && proto !== Object.prototype) wrapped = wrap(proto) || wrapped;
+	return wrapped;
+}
+
 function isRecord(value: unknown): value is Record<string, unknown> {
 	return !!value && typeof value === 'object';
 }
 
-function directStores(): object[] {
-	const stores: object[] = [];
-	const add = (candidate: unknown) => {
-		if (!isRecord(candidate)) return;
-		const store = candidate.NotificationStore;
-		if (isRecord(store) && typeof store.PlayNotificationSound === 'function') stores.push(store);
-	};
-	add(window);
+function steamWindows(): unknown[] {
+	const windows: unknown[] = [window];
 	try {
-		add(window.opener);
+		if (window.opener) windows.push(window.opener);
 	} catch {
 		// A cross-origin opener cannot be inspected. The shared Steam window is checked above.
 	}
+	return windows;
+}
+
+function directStores(): object[] {
+	const stores: object[] = [];
+	for (const candidate of steamWindows()) {
+		if (!isRecord(candidate)) continue;
+		const store = candidate.NotificationStore;
+		if (isRecord(store) && typeof store.PlayNotificationSound === 'function') stores.push(store);
+	}
 	return stores;
+}
+
+/** Friend messages, online, and in-game sounds play through this manager, not the toast nav path. */
+function directAudioManagers(): object[] {
+	const found: object[] = [];
+	const addManager = (candidate: unknown) => {
+		if (!isRecord(candidate)) return;
+		if (typeof candidate.PlayAudioURL === 'function' || typeof candidate.PlayAudioURLWithRepeats === 'function') {
+			found.push(candidate);
+		}
+		const nested = candidate.AudioPlaybackManager;
+		if (isRecord(nested) && (typeof nested.PlayAudioURL === 'function' || typeof nested.PlayAudioURLWithRepeats === 'function')) {
+			found.push(nested);
+		}
+	};
+	for (const candidate of steamWindows()) {
+		if (!isRecord(candidate)) continue;
+		addManager(candidate.g_FriendsUIApp);
+		addManager(candidate.GamepadUIAudio);
+	}
+	return found;
 }
 
 function collectAudioTargets(requireRef: WebpackRequire): object[] {
@@ -255,10 +298,15 @@ function collectAudioTargets(requireRef: WebpackRequire): object[] {
 	const consider = (value: unknown) => {
 		if (!isRecord(value) && typeof value !== 'function') return;
 		const record = value as Record<string, unknown>;
-		if (typeof record.PlayAudioURL === 'function') found.push(record);
+		if (typeof record.PlayAudioURL === 'function' || typeof record.PlayAudioURLWithRepeats === 'function') found.push(record);
 		if (typeof value === 'function') {
 			const prototype = (value as { prototype?: unknown }).prototype;
-			if (isRecord(prototype) && typeof prototype.PlayAudioURL === 'function') found.push(prototype);
+			if (
+				isRecord(prototype) &&
+				(typeof prototype.PlayAudioURL === 'function' || typeof prototype.PlayAudioURLWithRepeats === 'function')
+			) {
+				found.push(prototype);
+			}
 		}
 	};
 	const cache = requireRef.c ?? {};
@@ -283,49 +331,64 @@ function collectAudioTargets(requireRef: WebpackRequire): object[] {
 	return found;
 }
 
+function hookSteamSounds(): { stores: number; navHooks: number; audioHooks: number } {
+	let stores = 0;
+	let navHooks = 0;
+	let audioHooks = 0;
+	for (const store of directStores()) {
+		if (wrapNotificationStore(store)) stores += 1;
+	}
+	for (const manager of directAudioManagers()) {
+		if (wrapAudioUrl(manager)) audioHooks += 1;
+	}
+	const requireRef = captureRequire();
+	if (requireRef) {
+		const storeExport = findExport(requireRef, (value) => {
+			return isRecord(value) && typeof value.PlayNotificationSound === 'function' && typeof value.ProcessNotification === 'function';
+		});
+		if (isRecord(storeExport) && wrapNotificationStore(storeExport)) stores += 1;
+
+		const manager = findExport(requireRef, (value) => {
+			return isRecord(value) && typeof value.PlayNavSound === 'function' && typeof value.RegisterCallbackOnPlaySound === 'function';
+		});
+		const navEnum = findExport(requireRef, (value) => {
+			return isRecord(value) && 'ToastAchievement' in value && 'ToastMisc' in value;
+		});
+		if (isRecord(manager) && wrapNav(manager, isRecord(navEnum) ? navEnum : null)) navHooks += 1;
+
+		for (const target of collectAudioTargets(requireRef)) {
+			if (wrapAudioUrl(target)) audioHooks += 1;
+		}
+	}
+	return { stores, navHooks, audioHooks };
+}
+
 function attempt(tryNumber: number): void {
-	if (installed) return;
 	let stores = 0;
 	let navHooks = 0;
 	let audioHooks = 0;
 	try {
-		for (const store of directStores()) {
-			if (wrapNotificationStore(store)) stores += 1;
-		}
-		const requireRef = captureRequire();
-		if (requireRef) {
-			const storeExport = findExport(requireRef, (value) => {
-				return isRecord(value) && typeof value.PlayNotificationSound === 'function' && typeof value.ProcessNotification === 'function';
-			});
-			if (isRecord(storeExport) && wrapNotificationStore(storeExport)) stores += 1;
-
-			const manager = findExport(requireRef, (value) => {
-				return isRecord(value) && typeof value.PlayNavSound === 'function' && typeof value.RegisterCallbackOnPlaySound === 'function';
-			});
-			const navEnum = findExport(requireRef, (value) => {
-				return isRecord(value) && 'ToastAchievement' in value && 'ToastMisc' in value;
-			});
-			if (isRecord(manager) && wrapNav(manager, isRecord(navEnum) ? navEnum : null)) navHooks += 1;
-
-			for (const target of collectAudioTargets(requireRef)) {
-				if (wrapAudioUrl(target)) audioHooks += 1;
-			}
-		}
+		({ stores, navHooks, audioHooks } = hookSteamSounds());
 	} catch (error) {
 		console.warn('[Replace Sounds] Could not hook Steam sounds yet', error);
 	}
 
 	const foundPlayback = stores > 0 || navHooks > 0;
-	if (foundPlayback && (audioHooks > 0 || tryNumber >= 8)) {
-		installed = true;
-		console.info(`[Replace Sounds] Replacing Steam sounds (notifications=${stores}, nav=${navHooks}, audio=${audioHooks})`);
+	if (foundPlayback && audioHooks > 0) {
+		if (!loggedReady) {
+			loggedReady = true;
+			console.info(`[Replace Sounds] Replacing Steam sounds (notifications=${stores}, nav=${navHooks}, audio=${audioHooks})`);
+		}
 		return;
 	}
 	if (tryNumber < RETRY_LIMIT) {
 		window.setTimeout(() => attempt(tryNumber + 1), RETRY_MS);
 		return;
 	}
-	console.warn('[Replace Sounds] Steam sound playback was not found. Preview still plays the stored copy.');
+	if (!loggedMissing) {
+		loggedMissing = true;
+		console.warn('[Replace Sounds] Steam sound playback was not found. Preview still plays the stored copy.');
+	}
 }
 
 /** Start replacing Steam notification sounds with the copies stored by this plugin. */
@@ -335,4 +398,12 @@ export function installSoundHooks(): void {
 	refreshPlaybackConfig();
 	window.setInterval(refreshPlaybackConfig, 2000);
 	attempt(0);
+	// Friends audio starts after the toast store, and Steam can replace a method later.
+	window.setInterval(() => {
+		try {
+			hookSteamSounds();
+		} catch (error) {
+			console.warn('[Replace Sounds] Could not refresh Steam sound hooks', error);
+		}
+	}, RETRY_MS);
 }
